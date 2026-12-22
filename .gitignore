@@ -1,0 +1,32 @@
+# Build outputs
+NVGuard/build/
+*.o
+*.obj
+*.exe
+*.dll
+*.lib
+*.pdb
+
+# Logs and local configuration
+*.log
+*.log.old
+*.ini
+
+# Local workspace instructions
+/AGENTS.md
+
+# Temporary files
+.gotmp-*/
+*.tmp
+*.bak
+*.swp
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local verification script
+/scripts/check.sh
