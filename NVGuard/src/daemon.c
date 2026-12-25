@@ -12,7 +12,9 @@
 #define PLATFORM_BOOST_INTERVAL_MS 60000ULL
 #define AUTOFL_INTERVAL_MS 60000ULL
 #define NPCF_INTERVAL_MS 60000ULL
+#define RETRY_INTERVAL_MAX_MS 60000ULL
 #define TRIM_INTERVAL_MS 60000ULL
+#define MAX_FAILURE_BACKOFF 8u
 
 static DaemonConfig g_cfg;
 static int g_cfg_loaded;
@@ -151,6 +153,28 @@ static SRWLOCK g_status_lock = SRWLOCK_INIT;
 static HANDLE g_stop_event;
 static HANDLE g_resume_event;
 
+static ULONGLONG RetryDelay(ULONGLONG base_ms, unsigned int failures)
+{
+    ULONGLONG delay = base_ms;
+
+    while (failures > 0 && delay < RETRY_INTERVAL_MAX_MS) {
+        delay *= 2;
+        if (delay > RETRY_INTERVAL_MAX_MS)
+            delay = RETRY_INTERVAL_MAX_MS;
+        failures--;
+    }
+    return delay;
+}
+
+static void UpdateFailures(unsigned int *failures, int ok)
+{
+    if (ok) {
+        *failures = 0;
+    } else if (*failures < MAX_FAILURE_BACKOFF) {
+        (*failures)++;
+    }
+}
+
 static void ReportStatus(DWORD state, DWORD accepted, DWORD checkpoint, DWORD wait_hint)
 {
     AcquireSRWLockExclusive(&g_status_lock);
@@ -192,6 +216,10 @@ static void GuardLoop(void)
     ULONGLONG next_npcf = 0;
     ULONGLONG next_trim = 0;
     unsigned seen_generation = 0;
+    unsigned int clocks_failures = 0;
+    unsigned int platform_failures = 0;
+    unsigned int autofl_failures = 0;
+    unsigned int npcf_failures = 0;
 
     for (;;) {
         HANDLE events[2];
@@ -206,26 +234,38 @@ static void GuardLoop(void)
         int trim_due = now >= next_trim;
 
         if (clocks_due) {
-            GuardClocks();
-            next_clocks = GetTickCount64() + CLOCKS_INTERVAL_MS;
+            int ok = GuardClocks();
+
             if (g_cfg_generation != seen_generation) {
                 seen_generation = g_cfg_generation;
+                clocks_failures = 0;
+                platform_failures = 0;
+                autofl_failures = 0;
+                npcf_failures = 0;
                 platform_due = 1;
                 autofl_due = 1;
                 npcf_due = 1;
             }
+            UpdateFailures(&clocks_failures, ok);
+            next_clocks = GetTickCount64() + RetryDelay(CLOCKS_INTERVAL_MS, clocks_failures);
         }
         if (platform_due) {
-            GuardPlatformBoost();
-            next_platform = GetTickCount64() + PLATFORM_BOOST_INTERVAL_MS;
+            int ok = GuardPlatformBoost();
+
+            UpdateFailures(&platform_failures, ok);
+            next_platform = GetTickCount64() + RetryDelay(PLATFORM_BOOST_INTERVAL_MS, platform_failures);
         }
         if (autofl_due) {
-            GuardAutofl();
-            next_autofl = GetTickCount64() + AUTOFL_INTERVAL_MS;
+            int ok = GuardAutofl();
+
+            UpdateFailures(&autofl_failures, ok);
+            next_autofl = GetTickCount64() + RetryDelay(AUTOFL_INTERVAL_MS, autofl_failures);
         }
         if (npcf_due) {
-            GuardNpcf();
-            next_npcf = GetTickCount64() + NPCF_INTERVAL_MS;
+            int ok = GuardNpcf();
+
+            UpdateFailures(&npcf_failures, ok);
+            next_npcf = GetTickCount64() + RetryDelay(NPCF_INTERVAL_MS, npcf_failures);
         }
         if (trim_due) {
             SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
@@ -247,6 +287,10 @@ static void GuardLoop(void)
             break;
         if (w == WAIT_OBJECT_0 + 1) {
             Logf("resume event: reapplying");
+            clocks_failures = 0;
+            platform_failures = 0;
+            autofl_failures = 0;
+            npcf_failures = 0;
             next_clocks = 0;
             next_platform = 0;
             next_autofl = 0;

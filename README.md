@@ -10,7 +10,7 @@ NVGuard 是给轻薄独显笔记本用的一个小型 Windows 服务，用来把
 
 ## 守护内容
 
-频率守护每 5 秒执行一次，Platform Boost、AutoFL 与 Dynamic Boost（NPCF）每 60 秒（1 分钟）执行一次；配置变化时 Platform Boost、AutoFL 与 Dynamic Boost 会立即执行一次，任一项失败都会在下一轮重试。系统从睡眠恢复时各守护也会立即重新执行。服务进程以空闲（Idle）优先级运行。
+正常情况下频率守护每 5 秒执行一次，Platform Boost、AutoFL 与 Dynamic Boost（NPCF）每 60 秒（1 分钟）执行一次。任一项失败时只推迟该项的下一次执行：从该项的基础间隔开始按连续失败次数翻倍，上限 60 秒，成功后恢复正常节拍；因此四项均正常时仍保持 5 秒/60 秒轮询。配置变化时 Platform Boost、AutoFL 与 Dynamic Boost 会立即执行一次，睡眠恢复时各守护全部立即重新执行，两者都会清零失败退避。服务进程以空闲（Idle）优先级运行。
 
 - 频率：通过 NVML 锁定核心与显存频率，并回读确认实际值落在配置范围附近；外部重置后下一轮（最多 5 秒）重新施加。
 - Platform Boost：只对 base profile 读写单条 DRS 设置 `0x10834FFE`，目标为 Disabled；不枚举或批量改写 profile。
