@@ -34,6 +34,16 @@ static void ConfigError(const char *msg)
     }
 }
 
+static void LoadLogPreferenceOnly(void)
+{
+    DaemonConfig nc;
+    char err[256];
+
+    ConfigEnsureFile();
+    if (ConfigLoad(&nc, NULL, err, sizeof(err)))
+        LogSetFileEnabled(nc.log_enabled);
+}
+
 static int ReloadConfig(void)
 {
     DaemonConfig nc;
@@ -41,10 +51,10 @@ static int ReloadConfig(void)
     unsigned int i;
     int had_error;
 
-    if (!g_cfg_loaded)
-        ConfigEnsureFile();
+    ConfigEnsureFile();
     if (!g_range_valid) {
         if (!ClocksQueryRange(&g_range, err, sizeof(err))) {
+            LoadLogPreferenceOnly();
             ConfigError(err);
             return 0;
         }
@@ -86,6 +96,7 @@ static int GuardClocks(void)
     int nvml_ok = ClocksInit();
 
     if (!g_range_valid && !nvml_ok) {
+        LoadLogPreferenceOnly();
         if (g_clocks_state != 0) {
             Logf("clocks: FAILED (nvml unavailable)");
             g_clocks_state = 0;
@@ -152,6 +163,7 @@ static SERVICE_STATUS g_ss;
 static SRWLOCK g_status_lock = SRWLOCK_INIT;
 static HANDLE g_stop_event;
 static HANDLE g_resume_event;
+static volatile LONG g_pending_checkpoint;
 
 static ULONGLONG RetryDelay(ULONGLONG base_ms, unsigned int failures)
 {
@@ -208,6 +220,17 @@ static void ReportStoppedWithError(DWORD err)
     ReleaseSRWLockExclusive(&g_status_lock);
 }
 
+static int StopBetweenGuards(void)
+{
+    DWORD checkpoint;
+
+    if (!g_stop_event || WaitForSingleObject(g_stop_event, 0) != WAIT_OBJECT_0)
+        return 0;
+    checkpoint = (DWORD)InterlockedIncrement(&g_pending_checkpoint);
+    ReportStatus(SERVICE_STOP_PENDING, 0, checkpoint, 30000);
+    return 1;
+}
+
 static void GuardLoop(void)
 {
     ULONGLONG next_clocks = 0;
@@ -233,6 +256,8 @@ static void GuardLoop(void)
         int npcf_due = now >= next_npcf;
         int trim_due = now >= next_trim;
 
+        if (StopBetweenGuards())
+            break;
         if (clocks_due) {
             int ok = GuardClocks();
 
@@ -249,24 +274,32 @@ static void GuardLoop(void)
             UpdateFailures(&clocks_failures, ok);
             next_clocks = GetTickCount64() + RetryDelay(CLOCKS_INTERVAL_MS, clocks_failures);
         }
+        if (StopBetweenGuards())
+            break;
         if (platform_due) {
             int ok = GuardPlatformBoost();
 
             UpdateFailures(&platform_failures, ok);
             next_platform = GetTickCount64() + RetryDelay(PLATFORM_BOOST_INTERVAL_MS, platform_failures);
         }
+        if (StopBetweenGuards())
+            break;
         if (autofl_due) {
             int ok = GuardAutofl();
 
             UpdateFailures(&autofl_failures, ok);
             next_autofl = GetTickCount64() + RetryDelay(AUTOFL_INTERVAL_MS, autofl_failures);
         }
+        if (StopBetweenGuards())
+            break;
         if (npcf_due) {
             int ok = GuardNpcf();
 
             UpdateFailures(&npcf_failures, ok);
             next_npcf = GetTickCount64() + RetryDelay(NPCF_INTERVAL_MS, npcf_failures);
         }
+        if (StopBetweenGuards())
+            break;
         if (trim_due) {
             SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
             next_trim = GetTickCount64() + TRIM_INTERVAL_MS;
@@ -309,7 +342,8 @@ static DWORD WINAPI ServiceCtrlHandler(DWORD ctrl, DWORD evtype, LPVOID data, LP
     switch (ctrl) {
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
-        ReportStatus(SERVICE_STOP_PENDING, 0, 1, 5000);
+        InterlockedExchange(&g_pending_checkpoint, 1);
+        ReportStatus(SERVICE_STOP_PENDING, 0, 1, 30000);
         if (g_stop_event)
             SetEvent(g_stop_event);
         break;
@@ -364,7 +398,7 @@ static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv)
                  0, 0);
     GuardLoop();
 
-    ReportStatus(SERVICE_STOP_PENDING, 0, 1, 5000);
+    ReportStatus(SERVICE_STOP_PENDING, 0, 1, 30000);
     Logf("service: stopped");
     ClocksShutdown();
     LogClose();

@@ -181,6 +181,7 @@ void ConfigEnsureFile(void)
     DWORD written = 0;
     DWORD len = (DWORD)strlen(DEFAULT_CONFIG_TEXT);
 
+    CreateDirectoryW(L"C:\\ProgramData\\NVGuard", NULL);
     h = CreateFileW(CONFIG_PATH, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
@@ -314,23 +315,25 @@ int ConfigLoad(DaemonConfig *out, const ClockRange *range, char *err, size_t err
         _snprintf(err, errsz, "switch values must be 0 or 1");
         return 0;
     }
-    if (nc.gpu_min_mhz < range->gpu_min_mhz || nc.gpu_max_mhz > range->gpu_max_mhz ||
-        nc.gpu_min_mhz > nc.gpu_max_mhz) {
-        _snprintf(err, errsz, "gpu %u-%u MHz outside hardware range %u-%u or min>max",
-                  nc.gpu_min_mhz, nc.gpu_max_mhz, range->gpu_min_mhz, range->gpu_max_mhz);
-        return 0;
-    }
-    if (nc.mem_max_mhz < range->mem_min_mhz || nc.mem_max_mhz > range->mem_max_mhz ||
-        !MemClockSupported(range, nc.mem_max_mhz)) {
-        _snprintf(err, errsz, "mem_max %u MHz is not a supported memory clock (%u-%u)",
-                  nc.mem_max_mhz, range->mem_min_mhz, range->mem_max_mhz);
-        return 0;
-    }
-    if (nc.mem_min_mhz != 0 &&
-        (!MemClockSupported(range, nc.mem_min_mhz) || nc.mem_min_mhz > nc.mem_max_mhz)) {
-        _snprintf(err, errsz, "mem_min %u MHz is invalid for mem_max %u",
-                  nc.mem_min_mhz, nc.mem_max_mhz);
-        return 0;
+    if (range) {
+        if (nc.gpu_min_mhz < range->gpu_min_mhz || nc.gpu_max_mhz > range->gpu_max_mhz ||
+            nc.gpu_min_mhz > nc.gpu_max_mhz) {
+            _snprintf(err, errsz, "gpu %u-%u MHz outside hardware range %u-%u or min>max",
+                      nc.gpu_min_mhz, nc.gpu_max_mhz, range->gpu_min_mhz, range->gpu_max_mhz);
+            return 0;
+        }
+        if (nc.mem_max_mhz < range->mem_min_mhz || nc.mem_max_mhz > range->mem_max_mhz ||
+            !MemClockSupported(range, nc.mem_max_mhz)) {
+            _snprintf(err, errsz, "mem_max %u MHz is not a supported memory clock (%u-%u)",
+                      nc.mem_max_mhz, range->mem_min_mhz, range->mem_max_mhz);
+            return 0;
+        }
+        if (nc.mem_min_mhz != 0 &&
+            (!MemClockSupported(range, nc.mem_min_mhz) || nc.mem_min_mhz > nc.mem_max_mhz)) {
+            _snprintf(err, errsz, "mem_min %u MHz is invalid for mem_max %u",
+                      nc.mem_min_mhz, nc.mem_max_mhz);
+            return 0;
+        }
     }
     nc.disable_platform_boost = (int)values[4];
     nc.disable_nvtopps = (int)values[5];

@@ -92,8 +92,11 @@ int NvtoppsGuard(const DaemonConfig *cfg)
     }
     r = RegOpenKeyExW(HKEY_LOCAL_MACHINE, NVTOPPS_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &h);
     if (r == ERROR_FILE_NOT_FOUND) {
-        r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, NVTOPPS_KEY, 0, NULL, 0,
-                            KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &h, NULL);
+        if (g_nvtopps_state != 1) {
+            Logf("nvtopps plugin: OK (service key not present; AutoFL not installed)");
+            g_nvtopps_state = 1;
+        }
+        return 1;
     }
     if (r != ERROR_SUCCESS) {
         if (g_nvtopps_state != 0) {

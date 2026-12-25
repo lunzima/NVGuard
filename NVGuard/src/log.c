@@ -15,6 +15,7 @@ static void LogOpenFile(void)
 {
     HANDLE h;
     LARGE_INTEGER size;
+    int oversized = 0;
 
     if (g_log)
         return;
@@ -23,9 +24,11 @@ static void LogOpenFile(void)
                     NULL, OPEN_EXISTING, 0, NULL);
     if (h != INVALID_HANDLE_VALUE) {
         if (GetFileSizeEx(h, &size) && size.QuadPart > LOG_MAX_BYTES)
-            MoveFileExW(LOG_PATH, LOG_PATH L".old", MOVEFILE_REPLACE_EXISTING);
+            oversized = 1;
         CloseHandle(h);
     }
+    if (oversized && !MoveFileExW(LOG_PATH, LOG_PATH L".old", MOVEFILE_REPLACE_EXISTING))
+        return;
     g_log = _wfopen(LOG_PATH, L"a");
 }
 
@@ -40,7 +43,8 @@ static void LogRotateIfNeeded(void)
         return;
     fclose(g_log);
     g_log = NULL;
-    MoveFileExW(LOG_PATH, LOG_PATH L".old", MOVEFILE_REPLACE_EXISTING);
+    if (!MoveFileExW(LOG_PATH, LOG_PATH L".old", MOVEFILE_REPLACE_EXISTING))
+        return;
     g_log = _wfopen(LOG_PATH, L"a");
 }
 
